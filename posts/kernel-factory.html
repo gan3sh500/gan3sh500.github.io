@@ -18,7 +18,7 @@
     </header>
 
     <article>
-      <h1>Building Kernel Factory: A Self-Improving CLI &amp; Agent Skill That Shipped 28 Verified Triton Kernels</h1>
+      <h1>Building Kernel Factory: A Self-Improving CLI &amp; Agent Skill That Shipped 31 Verified Triton Kernels</h1>
       <div class="meta">December 29, 2026 &middot; Ganesh &middot; <a href="https://github.com/gan3sh500/kernel-factory">github.com/gan3sh500/kernel-factory</a></div>
 
       <img class="hero-logo" src="../assets/logo.webp" alt="kernel-factory logo" />
@@ -66,20 +66,21 @@ kf push ./kernels/fused_moe_grouped_gemm --repo-id thinkpadganesh/fused-moe-grou
         <li><strong><code>Mode.TORCH_COMPILE</code></strong>: A <code>torch.library.custom_op</code> + <code>register_fake</code> wrapper verified under <code>torch.compile(fullgraph=True)</code> with zero graph breaks.</li>
       </ol>
 
-      <h2>2. How We Find Kernels Worth Building (5 Discovery Strategies)</h2>
+      <h2>2. How We Find Kernels Worth Building (6 Discovery Strategies)</h2>
       <p>
         Speeding up an op that takes 0.1% of model runtime by 100x does nothing. And rebuilding an op that
         already exists in <code>flash-attn</code>, <code>liger-kernel</code>, <code>fla</code>, or
         <code>kernels-community</code> wastes effort. We rank candidates by
         <strong>(1) genuinely missing Hub-wide</strong> &times; <strong>(2) bottleneck impact</strong> &times;
-        <strong>(3) model popularity</strong>, using five complementary strategies:
+        <strong>(3) model popularity</strong>, using six complementary strategies:
       </p>
       <ol>
         <li><strong>Trending HF Model AST Scanning (<code>kf gaps</code>)</strong>: Parse <code>modeling_*.py</code> files from popular models and cross-reference against all HF Hub repos tagged <code>kernels</code> plus multi-op bundles.</li>
         <li><strong>Real <code>torch.profiler</code> Bottleneck Mining</strong>: Profile 5–10 real steps and sort by CUDA self-time and launch count (&gt;5% CUDA time or &gt;500 tiny launches).</li>
         <li><strong><code>torch.compile</code> Graph-Break Mining</strong>: Run <code>TORCH_LOGS="graph_breaks"</code> to find ops where TorchInductor breaks or fails to fuse (MoE routing, sparse indexing, 3D windowing).</li>
         <li><strong>GitHub Issue Mining</strong>: Search <code>transformers</code>, <code>diffusers</code>, <code>trl</code>, <code>peft</code>, and <code>verl</code> for <code>OOM</code>, <code>slow</code>, and <code>bottleneck</code> reports.</li>
-        <li><strong>Diffing <code>vLLM</code> / <code>SGLang</code> / <code>TransformerEngine</code> vs. HF Hub</strong>: Anything those engines wrote custom CUDA for is already a proven bottleneck — porting clean 3-mode Triton versions unlocks it for <code>transformers</code>/<code>trl</code>/<code>peft</code> users.</li>
+        <li><strong>Diffing <code>vLLM</code> / <code>SGLang</code> / <code>TransformerEngine</code> vs. HF Hub</strong>: Anything those engines wrote custom CUDA for is already a proven bottleneck — porting clean 3-mode Triton versions unlocks it for <code>transformers</code>/<code>trl</code>/<code>peft</code> users (e.g., <code>fused_fp8_block_quant</code>, <code>fused_logits_processor</code>, <code>fused_fp8_kv_cache_write</code>).</li>
+        <li><strong>Outer Training-Loop, Loss &amp; Optimizer Auditing</strong>: Look <em>outside</em> <code>modeling_*.py</code> into trainers, losses, and optimizers — RL/alignment losses (PPO/GRPO/<code>verl</code> log-probs + entropy + KL), next-gen optimizers (Muon Newton-Schulz), diffusion flow-matching objectives, and PEFT/LoRA adapter merges.</li>
       </ol>
 
       <h2>3. The Self-Improving Agent Skill (<code>SKILL.md</code> + <code>LEARNINGS.md</code>)</h2>
@@ -191,15 +192,16 @@ kf push ./kernels/fused_moe_grouped_gemm --repo-id thinkpadganesh/fused-moe-grou
         </tbody>
       </table>
 
-      <h2>5. Highlighted Individual Kernels (28 Published on HF Hub)</h2>
+      <h2>5. Highlighted Individual Kernels (31 Published on HF Hub)</h2>
       <p>
-        All 28 verified 3-mode kernels are open-source and available at
+        All 31 verified 3-mode kernels are open-source and available at
         <a href="https://huggingface.co/thinkpadganesh">huggingface.co/thinkpadganesh</a>:
       </p>
       <ul>
         <li><strong><code>fused_rl_logp_entropy_kl</code></strong> — <strong>26.1x</strong> infer / <strong>22.1x</strong> train (82.6% L4 peak, zero <code>[N, V]</code> HBM intermediates for PPO/GRPO/<code>verl</code>).</li>
         <li><strong><code>fused_cross_entropy_zloss</code></strong> — <strong>22.9x</strong> infer / <strong>15.7x</strong> train on Gemma 256K vocab (81.6% L4 peak).</li>
         <li><strong><code>fused_w4a16_matmul</code></strong> — <strong>82.2x</strong> B=1 decode / <strong>28.5x</strong> QLoRA fwd+bwd.</li>
+        <li><strong><code>fused_fp8_block_quant</code></strong> &amp; <strong><code>fused_fp8_kv_cache_write</code></strong> — <strong>12.6x</strong> FP8 E4M3 quant (76.2% peak) &amp; <strong>8.7x</strong> FP8 KV-cache write (2x less KV VRAM).</li>
         <li><strong><code>fused_muon_newton_schulz</code></strong> — <strong>1.55x faster than cuBLAS</strong> via upper-triangle symmetric Gram.</li>
         <li><strong><code>fused_chunked_gated_delta_net</code></strong> — <strong>1.29x faster than FLA</strong> at B=4 L=2048 infer and <strong>2.58x faster than FLA</strong> at B=1 L=2048 training.</li>
         <li><strong><code>fused_lora_add</code></strong> — <strong>8.7x</strong> infer / <strong>5.7x</strong> train (75.1% L4 peak) for PEFT / TRL / Diffusers LoRA.</li>
@@ -207,10 +209,9 @@ kf push ./kernels/fused_moe_grouped_gemm --repo-id thinkpadganesh/fused-moe-grou
 
       <h2>What's Next</h2>
       <p>
-        Next up: wiring these kernels into upstream <code>trl</code>, <code>verl</code>, <code>peft</code>, and
-        <code>diffusers</code>, and building the next batch surfaced by diffing vLLM/SGLang against HF Hub
-        (<code>fused_fp8_block_quant</code>, <code>fused_logits_processor</code>, and
-        <code>fused_fp8_kv_cache_write</code>).
+        Next up: opening upstream PRs to wire these kernels into <code>trl</code>, <code>verl</code>,
+        <code>peft</code>, and <code>diffusers</code>, and running automated <code>torch.profiler</code> +
+        <code>torch.compile</code> graph-break sweeps on newly released frontier models.
       </p>
     </article>
 
